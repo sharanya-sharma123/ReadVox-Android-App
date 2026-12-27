@@ -20,7 +20,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -37,7 +37,7 @@ class ReadVoxBackendControllerTest {
         val controller = createController(this, configured = false)
         var succeeded = false
         controller.login("user@example.com", "secret123") { succeeded = true }
-        advanceUntilIdle()
+        runCurrent()
 
         assertTrue(!succeeded)
         assertNull(controller.state.value.currentUser)
@@ -55,10 +55,10 @@ class ReadVoxBackendControllerTest {
 
     @Test
     fun registerRejectsPasswordMismatchBeforeCallingRepository() = runTest {
-        val auth = FakeAuthRepository(configured = true)
+        val auth = FakeAuthRepository(isConfigured = true)
         val controller = createController(this, auth = auth)
         controller.register("Adiba", "adiba@example.com", "secret123", "different") {}
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(0, auth.registerCalls)
         assertEquals("Passwords do not match.", controller.state.value.authError)
@@ -66,14 +66,14 @@ class ReadVoxBackendControllerTest {
 
     @Test
     fun registerCreatesInitialProfileAndSyncsPreferences() = runTest {
-        val auth = FakeAuthRepository(configured = true)
+        val auth = FakeAuthRepository(isConfigured = true)
         val userData = FakeUserDataRepository()
         val cache = FakePreferencesCache(UserPreferences(speechSpeed = 1.5f, speechPitch = 1.2f, appLanguageTag = "hi"))
         val controller = createController(this, auth = auth, userData = userData, cache = cache)
 
         var registeredUser: AuthUser? = null
         controller.register("Adiba", "adiba@example.com", "secret123", "secret123") { registeredUser = it }
-        advanceUntilIdle()
+        runCurrent()
 
         assertNotNull(registeredUser)
         assertEquals("Adiba", userData.lastCreatedProfile?.displayName)
@@ -83,20 +83,20 @@ class ReadVoxBackendControllerTest {
 
     @Test
     fun loginAndLogoutManageSessionAndClearUserData() = runTest {
-        val auth = FakeAuthRepository(configured = true)
+        val auth = FakeAuthRepository(isConfigured = true)
         val scans = FakeScanHistoryRepository()
         val controller = createController(this, auth = auth, scans = scans)
 
         controller.login("adiba@example.com", "secret123") {}
-        advanceUntilIdle()
+        runCurrent()
         assertEquals("adiba@example.com", controller.state.value.currentUser?.email)
 
         controller.saveScan("Notes", ScanSourceType.PDF_OCR, 1, "Extracted text")
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(controller.state.value.scansState is DataState.Success)
 
         controller.logout()
-        advanceUntilIdle()
+        runCurrent()
         assertNull(controller.state.value.currentUser)
         assertEquals(DataState.Idle, controller.state.value.scansState)
         assertEquals(SyncStatus.LOCAL_ONLY, controller.state.value.preferencesSyncStatus)
@@ -104,15 +104,15 @@ class ReadVoxBackendControllerTest {
 
     @Test
     fun updateProfileWhileOfflineSavesAndReportsPendingSyncMessage() = runTest {
-        val auth = FakeAuthRepository(configured = true)
+        val auth = FakeAuthRepository(isConfigured = true)
         val userData = FakeUserDataRepository()
         val controller = createController(this, auth = auth, userData = userData, initialOnline = false)
 
         controller.login("adiba@example.com", "secret123") {}
-        advanceUntilIdle()
+        runCurrent()
 
         controller.updateProfile("Adiba Imran")
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals("Adiba Imran", controller.state.value.currentUser?.displayName)
         assertEquals("Adiba Imran", userData.lastUpdatedProfileName)
@@ -121,31 +121,31 @@ class ReadVoxBackendControllerTest {
 
     @Test
     fun saveOpenUpdateAndDeleteScanWorkflow() = runTest {
-        val auth = FakeAuthRepository(configured = true)
+        val auth = FakeAuthRepository(isConfigured = true)
         val scans = FakeScanHistoryRepository()
         val controller = createController(this, auth = auth, scans = scans)
 
         controller.login("adiba@example.com", "secret123") {}
-        advanceUntilIdle()
+        runCurrent()
 
         var savedId = ""
         controller.saveScan("Lecture 1", ScanSourceType.PDF_OCR, 2, "Hello world OCR") {
             savedId = it.id
         }
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(savedId.isNotEmpty())
 
         controller.openScan(savedId)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals("Hello world OCR", controller.state.value.activeScanDetail?.fullText)
 
         controller.updateActiveScanText("Lecture 1 Edited", "Updated OCR text")
-        advanceUntilIdle()
+        runCurrent()
         assertEquals("Lecture 1 Edited", controller.state.value.activeScanDetail?.record?.title)
         assertEquals("Updated OCR text", controller.state.value.activeScanDetail?.fullText)
 
         controller.deleteScan(savedId)
-        advanceUntilIdle()
+        runCurrent()
         assertNull(controller.state.value.activeScanDetail)
         val listState = controller.state.value.scansState as DataState.Success
         assertTrue(listState.data.isEmpty())
@@ -153,14 +153,14 @@ class ReadVoxBackendControllerTest {
 
     @Test
     fun preferencesPersistLocallyAndRestoreFromRemoteOnLogin() = runTest {
-        val auth = FakeAuthRepository(configured = true)
+        val auth = FakeAuthRepository(isConfigured = true)
         val userData = FakeUserDataRepository()
         val cache = FakePreferencesCache(UserPreferences())
         val controller = createController(this, auth = auth, userData = userData, cache = cache)
 
         // Update offline/logged out -> stored locally
         controller.updatePreferences { it.copy(speechSpeed = 1.75f, speechPitch = 0.9f, speechLanguageTag = "fr-FR") }
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1.75f, cache.current.speechSpeed, 0.001f)
         assertEquals(SyncStatus.LOCAL_ONLY, controller.state.value.preferencesSyncStatus)
 
@@ -170,7 +170,7 @@ class ReadVoxBackendControllerTest {
             SyncMetadata(isFromCache = false, hasPendingWrites = false)
         )
         controller.login("adiba@example.com", "secret123") {}
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals("ta", controller.state.value.preferences.appLanguageTag)
         assertEquals("ta-IN", controller.state.value.preferences.speechLanguageTag)
@@ -196,21 +196,21 @@ class ReadVoxBackendControllerTest {
             controller.saveScan("Offline Note", ScanSourceType.IMAGE_OCR, 1, "Local text", "en-US") {
                 savedId = it.id
             }
-            advanceUntilIdle()
+            runCurrent()
             assertTrue(savedId.isNotEmpty())
             assertNull(controller.state.value.scanError)
 
             controller.openScan(savedId)
-            advanceUntilIdle()
+            runCurrent()
             assertEquals("Local text", controller.state.value.activeScanDetail?.fullText)
             assertEquals(SyncStatus.LOCAL_ONLY, controller.state.value.activeScanDetail?.record?.syncStatus)
 
             controller.updateActiveScanText("Offline Note Edited", "Updated local text")
-            advanceUntilIdle()
+            runCurrent()
             assertEquals("Updated local text", controller.state.value.activeScanDetail?.fullText)
 
             controller.deleteScan(savedId)
-            advanceUntilIdle()
+            runCurrent()
             assertNull(controller.state.value.activeScanDetail)
             val listState = controller.state.value.scansState as DataState.Success
             assertTrue(listState.data.isEmpty())

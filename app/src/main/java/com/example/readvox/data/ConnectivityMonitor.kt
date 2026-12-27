@@ -34,18 +34,20 @@ class ConnectivityMonitor(context: Context) {
     private var registered = false
 
     fun start() {
-        if (registered || connectivityManager == null) return
+        val manager = connectivityManager ?: return
+        if (registered) return
         runCatching {
-            connectivityManager.registerDefaultNetworkCallback(networkCallback)
+            manager.registerDefaultNetworkCallback(networkCallback)
             registered = true
             _isOnline.value = checkCurrentlyOnline()
         }
     }
 
     fun stop() {
-        if (!registered || connectivityManager == null) return
+        val manager = connectivityManager ?: return
+        if (!registered) return
         runCatching {
-            connectivityManager.unregisterNetworkCallback(networkCallback)
+            manager.unregisterNetworkCallback(networkCallback)
         }
         registered = false
     }
