@@ -335,9 +335,10 @@ class ReadVoxBackendControllerTest {
             sourceType: ScanSourceType,
             pageCount: Int,
             fullText: String,
-            languageTag: String
+            languageTag: String,
+            scanId: String?
         ): Result<ScanRecord> {
-            val id = "scan-${nextId++}"
+            val id = scanId?.takeIf { it.isNotBlank() } ?: "scan-${nextId++}"
             val record = ScanRecord(
                 id = id,
                 title = title,

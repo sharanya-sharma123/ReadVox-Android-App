@@ -22,7 +22,8 @@ interface ScanHistoryRepository {
         sourceType: ScanSourceType,
         pageCount: Int,
         fullText: String,
-        languageTag: String = "en"
+        languageTag: String = "en",
+        scanId: String? = null
     ): Result<ScanRecord>
 
     suspend fun getScanDetail(uid: String, scanId: String): Result<ScanDetail>
@@ -90,7 +91,8 @@ class FirestoreScanHistoryRepository(
         sourceType: ScanSourceType,
         pageCount: Int,
         fullText: String,
-        languageTag: String
+        languageTag: String,
+        scanId: String?
     ): Result<ScanRecord> {
         val firestore = firestoreProvider()
             ?: return Result.failure(IllegalStateException(FirebaseRuntime.NOT_CONFIGURED_MESSAGE))
@@ -114,7 +116,9 @@ class FirestoreScanHistoryRepository(
         val now = System.currentTimeMillis()
 
         return try {
-            val scanRef = scansCollection(firestore, uid).document()
+            val scanRef = scanId?.takeIf { it.isNotBlank() }?.let { id ->
+                scansCollection(firestore, uid).document(id)
+            } ?: scansCollection(firestore, uid).document()
             val batch = firestore.batch()
             val parentData = hashMapOf(
                 FIELD_TITLE to cleanTitle,

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 data class BackendUiState(
@@ -68,6 +69,7 @@ class ReadVoxBackendController(
 
     private var userDataJob: Job? = null
     private var observedUid: String? = null
+    private var scanMigrationJob: Job? = null
 
     init {
         if (authRepository.isConfigured) {
@@ -102,6 +104,10 @@ class ReadVoxBackendController(
     }
 
     fun setOnline(isOnline: Boolean) {
+        val userToSync = if (isOnline && !_state.value.isOnline) {
+            _state.value.currentUser
+        } else null
+
         _state.update { current ->
             val updatedPrefStatus = when {
                 current.currentUser == null -> SyncStatus.LOCAL_ONLY
@@ -110,6 +116,10 @@ class ReadVoxBackendController(
                 else -> SyncStatus.SYNCED
             }
             current.copy(isOnline = isOnline, preferencesSyncStatus = updatedPrefStatus)
+        }
+
+        userToSync?.let { user ->
+            migrateLocalScans(user.uid)
         }
     }
 
@@ -178,6 +188,41 @@ class ReadVoxBackendController(
             launch {
                 scanHistoryRepository.observeScans(user.uid).collect { scansState ->
                     _state.update { it.copy(scansState = scansState) }
+                }
+            }
+            launch {
+                migrateLocalScans(user.uid)
+            }
+        }
+    }
+
+    private fun migrateLocalScans(uid: String) {
+        val localRepository = localScanRepository ?: return
+        if (!_state.value.isOnline) return
+        if (scanMigrationJob?.isActive == true) return
+
+        scanMigrationJob = scope.launch {
+            val localState = localRepository.scans.first {
+                it !is DataState.Loading
+            }
+            val records = (localState as? DataState.Success)?.data ?: return@launch
+
+            for (record in records) {
+                val detail = localRepository.getScanDetail(record.id).getOrNull()
+                    ?: continue
+
+                val uploaded = scanHistoryRepository.saveScan(
+                    uid = uid,
+                    title = detail.record.title,
+                    sourceType = detail.record.sourceType,
+                    pageCount = detail.record.pageCount,
+                    fullText = detail.fullText,
+                    languageTag = detail.record.languageTag,
+                    scanId = detail.record.id
+                ).getOrNull()
+
+                if (uploaded?.syncStatus == SyncStatus.SYNCED) {
+                    localRepository.deleteScan(record.id)
                 }
             }
         }
