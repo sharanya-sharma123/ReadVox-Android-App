@@ -15,11 +15,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.example.readvox.R
 import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.lifecycleScope
+import com.example.readvox.data.ConnectivityMonitor
+import com.example.readvox.data.DataState
+import com.example.readvox.data.FirebaseAuthRepository
+import com.example.readvox.data.FirebaseRuntime
+import com.example.readvox.data.FirestoreScanHistoryRepository
+import com.example.readvox.data.FirestoreUserDataRepository
+import com.example.readvox.data.LocalPreferencesStore
 import com.example.readvox.data.RecentDocsRepository
 import com.example.readvox.model.PdfDocumentData
 import com.example.readvox.model.ReadingMode
 import com.example.readvox.model.RecentDocument
+import com.example.readvox.model.ScanSourceType
 import com.example.readvox.model.TtsSettings
+import com.example.readvox.ui.state.ReadVoxBackendController
+import java.util.Locale
 import com.example.readvox.pdf.OcrManager
 import com.example.readvox.pdf.PdfManager
 import com.example.readvox.ui.navigation.Screen
@@ -64,38 +75,70 @@ import com.example.readvox.ui.screens.UserSettingsScreen
 class MainActivity : ComponentActivity() {
 
     private lateinit var ttsManager: TtsManager
+    private lateinit var connectivityMonitor: ConnectivityMonitor
+    private lateinit var backendController: ReadVoxBackendController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PdfManager.init(applicationContext)
+        FirebaseRuntime.initialize(applicationContext)
+        connectivityMonitor = ConnectivityMonitor(applicationContext).also { it.start() }
+        backendController = ReadVoxBackendController(
+            authRepository = FirebaseAuthRepository(),
+            userDataRepository = FirestoreUserDataRepository(),
+            scanHistoryRepository = FirestoreScanHistoryRepository(
+                onlineProvider = { connectivityMonitor.isOnline.value }
+            ),
+            preferencesCache = LocalPreferencesStore(applicationContext),
+            scope = lifecycleScope,
+            initialOnline = connectivityMonitor.isOnline.value
+        )
         ttsManager = TtsManager(applicationContext)
 
         setContent {
-            ReadVoxApp(ttsManager = ttsManager)
+            val isOnline by connectivityMonitor.isOnline.collectAsState()
+            LaunchedEffect(isOnline) {
+                backendController.setOnline(isOnline)
+            }
+            ReadVoxApp(
+                ttsManager = ttsManager,
+                backendController = backendController
+            )
         }
     }
 
     override fun onDestroy() {
+        connectivityMonitor.stop()
         ttsManager.shutdown()
         super.onDestroy()
     }
 }
 
 @Composable
-fun ReadVoxApp(ttsManager: TtsManager) {
+fun ReadVoxApp(
+    ttsManager: TtsManager,
+    backendController: ReadVoxBackendController
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val backendState by backendController.state.collectAsState()
 
     var currentScreen by remember { mutableStateOf<Screen>(Screen.Landing) }
     val screenHistory = remember { mutableStateListOf<Screen>() }
-    val preferences = remember(context) { context.getSharedPreferences("readvox_preferences", 0) }
-    var appLanguageTag by remember {
-        mutableStateOf(preferences.getString("app_language", "en") ?: "en")
-    }
+    val appLanguageTag = backendState.preferences.appLanguageTag
     var pendingAppLanguageTag by remember { mutableStateOf(appLanguageTag) }
 
     fun navigateTo(destination: Screen) {
         if (destination == currentScreen) return
+        if (destination == Screen.Login || destination == Screen.Registration || destination == Screen.ForgotPassword) {
+            backendController.clearAuthFeedback()
+        }
+        if (destination == Screen.UserProfile) {
+            backendController.clearProfileFeedback()
+        }
+        if (destination == Screen.ScanHistory) {
+            backendController.clearScanFeedback()
+        }
 
         // Returning to a destination already in history should discard screens above it.
         val destinationIndex = screenHistory.indexOfLast { it == destination }
@@ -147,24 +190,51 @@ fun ReadVoxApp(ttsManager: TtsManager) {
     LaunchedEffect(currentScreen, appLanguageTag) {
         if (currentScreen == Screen.MultiLanguage) pendingAppLanguageTag = appLanguageTag
     }
-    var isDarkMode by remember {
-        mutableStateOf(
-            context.getSharedPreferences("readvox_preferences", 0)
-                .getBoolean("dark_mode", false)
-        )
-    }
+    val isDarkMode = backendState.preferences.darkMode
     var pdfDocument by remember { mutableStateOf<PdfDocumentData?>(null) }
     var isLoadingPdf by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf("Select a PDF document to begin.") }
     var readingMode by remember { mutableStateOf(ReadingMode.CURRENT_PAGE) }
     var isOcrRunning by remember { mutableStateOf(false) }
-    var ttsSettings by remember { mutableStateOf(TtsSettings()) }
+    val ttsSettings = remember(backendState.preferences) {
+        TtsSettings(
+            speed = backendState.preferences.speechSpeed,
+            pitch = backendState.preferences.speechPitch,
+            languageCode = backendState.preferences.speechLanguageTag,
+            autoOcrEnabled = backendState.preferences.autoOcrEnabled,
+            fontSizeSp = backendState.preferences.fontSizeSp
+        )
+    }
 
     var recentDocuments by remember {
         mutableStateOf(RecentDocsRepository.getRecents(context))
     }
 
     val ttsState by ttsManager.state.collectAsState()
+
+    // Apply persisted language, speed, and pitch to the TTS engine whenever ready or updated.
+    LaunchedEffect(
+        ttsState.isReady,
+        backendState.preferences.speechSpeed,
+        backendState.preferences.speechPitch,
+        backendState.preferences.speechLanguageTag
+    ) {
+        if (ttsState.isReady) {
+            ttsManager.setSpeechRate(backendState.preferences.speechSpeed)
+            ttsManager.setPitch(backendState.preferences.speechPitch)
+            val targetLocale = Locale.forLanguageTag(backendState.preferences.speechLanguageTag)
+            if (targetLocale.language.isNotBlank()) {
+                ttsManager.setLanguage(targetLocale)
+            }
+        }
+    }
+
+    LaunchedEffect(backendState.scanMessage, backendState.scanError) {
+        val latest = backendState.scanError ?: backendState.scanMessage
+        if (!latest.isNullOrBlank() && currentScreen == Screen.Reader) {
+            statusMessage = latest
+        }
+    }
 
     // Open Document Launcher (SAF)
     val pdfPickerLauncher = rememberLauncherForActivityResult(
@@ -329,20 +399,35 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                     }
                     is Screen.Login -> {
                         LoginScreen(
-                            onLogin = {
-                                navigateTo(Screen.Reader)
+                            onLogin = { email, password ->
+                                backendController.login(email, password) {
+                                    screenHistory.clear()
+                                    currentScreen = Screen.Reader
+                                }
                             },
                             onForgotPassword = { navigateTo(Screen.ForgotPassword) },
                             onSignUp = { navigateTo(Screen.Registration) },
                             onBack = {
                                 navigateBack(Screen.AuthChoice)
-                            }
+                            },
+                            isLoading = backendState.isAuthLoading,
+                            isOnline = backendState.isOnline,
+                            isFirebaseConfigured = backendState.isFirebaseConfigured,
+                            errorMessage = backendState.authError
                         )
                     }
                     is Screen.ForgotPassword -> {
                         ForgotPasswordScreen(
-                            onSendCode = { navigateTo(Screen.PasswordReset) },
-                            onBack = { navigateBack(Screen.Login) }
+                            onSendResetLink = { email ->
+                                backendController.sendPasswordReset(email)
+                            },
+                            onBack = { navigateBack(Screen.Login) },
+                            isLoading = backendState.isAuthLoading,
+                            isOnline = backendState.isOnline,
+                            isFirebaseConfigured = backendState.isFirebaseConfigured,
+                            errorMessage = backendState.authError,
+                            successMessage = backendState.authMessage,
+                            initialEmail = backendState.currentUser?.email.orEmpty()
                         )
                     }
                     is Screen.PasswordReset -> {
@@ -353,9 +438,25 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                     }
                     is Screen.EmailVerification -> {
                         EmailVerificationScreen(
-                            onVerify = { navigateTo(Screen.Reader) },
-                            onResendCode = { },
-                            onBack = { navigateBack(Screen.Registration) }
+                            userEmail = backendState.currentUser?.email.orEmpty(),
+                            isEmailVerified = backendState.currentUser?.emailVerified == true,
+                            onCheckStatus = {
+                                backendController.refreshEmailVerification {
+                                    screenHistory.clear()
+                                    currentScreen = Screen.Reader
+                                }
+                            },
+                            onResendEmail = { backendController.sendEmailVerification() },
+                            onContinue = {
+                                screenHistory.clear()
+                                currentScreen = Screen.Reader
+                            },
+                            onBack = { navigateBack(Screen.Registration) },
+                            isLoading = backendState.isAuthLoading,
+                            isOnline = backendState.isOnline,
+                            isFirebaseConfigured = backendState.isFirebaseConfigured,
+                            errorMessage = backendState.authError,
+                            statusMessage = backendState.authMessage
                         )
                     }
                     is Screen.CameraScan -> {
@@ -386,17 +487,50 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                         )
                     }
                     is Screen.ExtractedText -> {
+                        val activeScan = backendState.activeScanDetail
                         ExtractedTextScreen(
-                            onBack = { navigateBack(Screen.OCRProcessing) },
-                            onEditText = { navigateTo(Screen.Reader) },
-                            onReadAloud = { navigateTo(Screen.Reader) }
+                            onBack = { navigateBack(Screen.ScanHistory) },
+                            onEditText = { navigateTo(Screen.TextEditing) },
+                            onReadAloud = { textToRead ->
+                                if (textToRead.isNotBlank()) {
+                                    ttsManager.playText(textToRead)
+                                }
+                                navigateTo(Screen.Reader)
+                            },
+                            documentTitle = activeScan?.record?.title,
+                            initialText = activeScan?.fullText,
+                            syncStatusLabel = activeScan?.record?.syncStatus?.label
                         )
                     }
                     is Screen.TextEditing -> {
+                        val activeScan = backendState.activeScanDetail
                         TextEditingScreen(
                             onBack = { navigateBack(Screen.ExtractedText) },
-                            onSave = { navigateTo(Screen.ExtractedText) },
-                            onReadAloud = { navigateTo(Screen.Reader) }
+                            onSave = { title, updatedText ->
+                                if (activeScan != null) {
+                                    backendController.updateActiveScanText(title, updatedText) {
+                                        navigateTo(Screen.ExtractedText)
+                                    }
+                                } else {
+                                    backendController.saveScan(
+                                        title = title,
+                                        sourceType = ScanSourceType.PDF_OCR,
+                                        pageCount = 1,
+                                        fullText = updatedText
+                                    ) {
+                                        navigateTo(Screen.ScanHistory)
+                                    }
+                                }
+                            },
+                            onReadAloud = { textToRead ->
+                                if (textToRead.isNotBlank()) {
+                                    ttsManager.playText(textToRead)
+                                }
+                                navigateTo(Screen.Reader)
+                            },
+                            initialTitle = activeScan?.record?.title.orEmpty(),
+                            initialText = activeScan?.fullText,
+                            isSaving = backendState.isSavingScan
                         )
                     }
                     is Screen.MultiLanguage -> {
@@ -405,8 +539,9 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                             currentLanguage = ReadVoxAppLanguages.firstOrNull { it.languageTag == appLanguageTag }?.displayName ?: "English",
                             onLanguageSelected = { selectedName -> pendingAppLanguageTag = appLanguageTagFor(selectedName) },
                             onContinue = {
-                                appLanguageTag = pendingAppLanguageTag
-                                preferences.edit().putString("app_language", appLanguageTag).apply()
+                                backendController.updatePreferences { prefs ->
+                                    prefs.copy(appLanguageTag = pendingAppLanguageTag)
+                                }
                                 navigateTo(Screen.Reader)
                             }
                         )
@@ -420,8 +555,23 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                     }
                     is Screen.ScanHistory -> {
                         ScanHistoryScreen(
-                            onBack = { navigateBack(Screen.Reader) },
-                            onOpenDocument = { navigateTo(Screen.ExtractedText) }
+                            onBack = { navigateBack(Screen.Recents) },
+                            onOpenScan = { record ->
+                                backendController.openScan(record.id) {
+                                    navigateTo(Screen.ExtractedText)
+                                }
+                            },
+                            onDeleteScan = { record ->
+                                backendController.deleteScan(record.id)
+                            },
+                            onSignIn = { navigateTo(Screen.AuthChoice) },
+                            scansState = backendState.scansState,
+                            isSignedIn = backendState.currentUser != null,
+                            isFirebaseConfigured = backendState.isFirebaseConfigured,
+                            isOnline = backendState.isOnline,
+                            isOpeningScan = backendState.isOpeningScan,
+                            errorMessage = backendState.scanError,
+                            statusMessage = backendState.scanMessage
                         )
                     }
                     is Screen.SavedDocuments -> {
@@ -518,6 +668,12 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                             onSpeechSettings = {
                                 navigateTo(Screen.SpeechSettings)
                             },
+                            onReadingSettings = {
+                                navigateTo(Screen.Settings)
+                            },
+                            onScanHistory = {
+                                navigateTo(Screen.ScanHistory)
+                            },
                             onAccessibility = {
                                 navigateTo(Screen.Accessibility)
                             },
@@ -526,12 +682,11 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                             },
                             darkMode = isDarkMode,
                             onDarkModeChange = { enabled ->
-                                isDarkMode = enabled
-                                context.getSharedPreferences("readvox_preferences", 0)
-                                    .edit()
-                                    .putBoolean("dark_mode", enabled)
-                                    .apply()
+                                backendController.updatePreferences { prefs ->
+                                    prefs.copy(darkMode = enabled)
+                                }
                             },
+                            syncStatusLabel = backendState.preferencesSyncStatus.label,
                             showBackButton = screenHistory.isNotEmpty()
                         )
                     }
@@ -562,16 +717,45 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                         )
                     }
                     is Screen.UserProfile -> {
+                        val profileData = (backendState.profileState as? DataState.Success)?.data
+                        val profileSyncStatus = when (val ps = backendState.profileState) {
+                            is DataState.Success -> ps.syncMetadata.toSyncStatus(backendState.isOnline)
+                            else -> if (backendState.currentUser != null) backendState.preferencesSyncStatus else com.example.readvox.model.SyncStatus.LOCAL_ONLY
+                        }
                         UserProfileScreen(
                             onBack = {
                                 navigateBack(Screen.UserSettings)
                             },
-                            onSaveProfile = { name, email ->
-                                statusMessage = "Profile saved for $name ($email)"
+                            onSaveProfile = { name ->
+                                backendController.updateProfile(name)
                             },
                             onSettings = {
                                 navigateTo(Screen.UserSettings)
-                            }
+                            },
+                            onSignIn = {
+                                navigateTo(Screen.AuthChoice)
+                            },
+                            onLogout = {
+                                backendController.logout {
+                                    screenHistory.clear()
+                                    currentScreen = Screen.Landing
+                                }
+                            },
+                            onSendPasswordReset = { email ->
+                                backendController.sendPasswordReset(email)
+                            },
+                            onVerifyEmail = {
+                                navigateTo(Screen.EmailVerification)
+                            },
+                            currentUser = backendState.currentUser,
+                            profileDisplayName = profileData?.displayName.orEmpty(),
+                            isFirebaseConfigured = backendState.isFirebaseConfigured,
+                            isOnline = backendState.isOnline,
+                            isLoadingProfile = backendState.profileState is DataState.Loading,
+                            isSaving = backendState.isSavingProfile,
+                            syncStatus = profileSyncStatus,
+                            errorMessage = backendState.profileError ?: backendState.authError,
+                            statusMessage = backendState.profileMessage ?: backendState.authMessage
                         )
                     }
                     is Screen.WordHighlighting -> {
@@ -602,16 +786,30 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                             onSave = { rate, pitch ->
                                 ttsManager.setSpeechRate(rate)
                                 ttsManager.setPitch(pitch)
-                                navigateTo(Screen.UserSettings)
-                            }
+                                backendController.updatePreferences { prefs ->
+                                    prefs.copy(speechSpeed = rate, speechPitch = pitch)
+                                }
+                                navigateBack(Screen.UserSettings)
+                            },
+                            initialSpeed = backendState.preferences.speechSpeed,
+                            initialPitch = backendState.preferences.speechPitch,
+                            syncStatusLabel = backendState.preferencesSyncStatus.label
                         )
                     }
 
                     is Screen.Registration -> {
                         RegistrationScreen(
-                            onRegister = { navigateTo(Screen.EmailVerification) },
+                            onRegister = { name, email, password, confirmPassword ->
+                                backendController.register(name, email, password, confirmPassword) {
+                                    navigateTo(Screen.EmailVerification)
+                                }
+                            },
                             onLogin = { navigateTo(Screen.Login) },
-                            onBack = { navigateBackTo(Screen.Login) }
+                            onBack = { navigateBackTo(Screen.Login) },
+                            isLoading = backendState.isAuthLoading,
+                            isOnline = backendState.isOnline,
+                            isFirebaseConfigured = backendState.isFirebaseConfigured,
+                            errorMessage = backendState.authError
                         )
                     }
                     is Screen.Reader -> {
@@ -725,11 +923,42 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                             onStop = { ttsManager.stop() },
                             onSpeedChanged = { speed ->
                                 ttsManager.setSpeechRate(speed)
-                                ttsSettings = ttsSettings.copy(speed = speed)
+                                backendController.updatePreferences { prefs ->
+                                    prefs.copy(speechSpeed = speed)
+                                }
                             },
                             onSeekChunk = { chunkIndex ->
                                 ttsManager.seekToChunk(chunkIndex)
                             },
+                            onSaveToHistory = if (pdfDocument != null) {
+                                {
+                                    pdfDocument?.let { doc ->
+                                        val isWholeDoc = readingMode == ReadingMode.ENTIRE_DOCUMENT
+                                        val textToSave = if (isWholeDoc) {
+                                            doc.fullDocumentText
+                                        } else {
+                                            doc.currentPage?.text.orEmpty()
+                                        }
+                                        val sourceType = if (doc.currentPage?.isOcrDone == true) {
+                                            ScanSourceType.PDF_OCR
+                                        } else {
+                                            ScanSourceType.PDF_TEXT
+                                        }
+                                        val title = if (isWholeDoc) {
+                                            doc.fileName
+                                        } else {
+                                            "${doc.fileName} (Page ${doc.currentPageIndex + 1})"
+                                        }
+                                        backendController.saveScan(
+                                            title = title,
+                                            sourceType = sourceType,
+                                            pageCount = if (isWholeDoc) doc.pageCount else 1,
+                                            fullText = textToSave
+                                        )
+                                    }
+                                }
+                            } else null,
+                            isSavingScan = backendState.isSavingScan,
                             onBack = if (screenHistory.isNotEmpty()) ({ navigateBack() }) else null
                         )
                     }
@@ -761,6 +990,9 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                             onClearHistory = {
                                 RecentDocsRepository.clearAll(context)
                                 recentDocuments = emptyList()
+                            },
+                            onOpenScanHistory = {
+                                navigateTo(Screen.ScanHistory)
                             }
                         )
                     }
@@ -772,22 +1004,33 @@ fun ReadVoxApp(ttsManager: TtsManager) {
                             settings = ttsSettings,
                             onSpeedChange = { rate ->
                                 ttsManager.setSpeechRate(rate)
-                                ttsSettings = ttsSettings.copy(speed = rate)
+                                backendController.updatePreferences { prefs ->
+                                    prefs.copy(speechSpeed = rate)
+                                }
                             },
                             onPitchChange = { pitch ->
                                 ttsManager.setPitch(pitch)
-                                ttsSettings = ttsSettings.copy(pitch = pitch)
+                                backendController.updatePreferences { prefs ->
+                                    prefs.copy(speechPitch = pitch)
+                                }
                             },
                             onLanguageChange = { locale ->
                                 ttsManager.setLanguage(locale)
-                                ttsSettings = ttsSettings.copy(languageCode = locale.language)
+                                backendController.updatePreferences { prefs ->
+                                    prefs.copy(speechLanguageTag = locale.toLanguageTag())
+                                }
                             },
                             onFontSizeChange = { size ->
-                                ttsSettings = ttsSettings.copy(fontSizeSp = size)
+                                backendController.updatePreferences { prefs ->
+                                    prefs.copy(fontSizeSp = size)
+                                }
                             },
                             onAutoOcrToggle = { enabled ->
-                                ttsSettings = ttsSettings.copy(autoOcrEnabled = enabled)
+                                backendController.updatePreferences { prefs ->
+                                    prefs.copy(autoOcrEnabled = enabled)
+                                }
                             },
+                            syncStatusLabel = backendState.preferencesSyncStatus.label,
                             onBack = if (screenHistory.isNotEmpty()) ({ navigateBack() }) else null
                         )
                     }

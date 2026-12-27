@@ -20,6 +20,8 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -57,10 +59,13 @@ import com.example.readvox.ui.theme.PremiumSoftPink
 fun UserSettingsScreen(
     onBack: () -> Unit,
     onSpeechSettings: () -> Unit,
+    onReadingSettings: () -> Unit,
+    onScanHistory: () -> Unit,
     onAccessibility: () -> Unit,
     onProfile: () -> Unit,
     darkMode: Boolean,
     onDarkModeChange: (Boolean) -> Unit,
+    syncStatusLabel: String = "Local only",
     showBackButton: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
@@ -220,6 +225,26 @@ fun UserSettingsScreen(
                         onClick = onSpeechSettings
                     )
                     SettingsNavigationRow(
+                        title = "Reading & Language Settings",
+                        description = "Speech language, text size and auto-OCR ($syncStatusLabel).",
+                        icon = Icons.Default.GraphicEq,
+                        containerColor = colors.surface,
+                        borderColor = PremiumBorder,
+                        iconBackground = PremiumPurple,
+                        iconTint = Color.White,
+                        onClick = onReadingSettings
+                    )
+                    SettingsNavigationRow(
+                        title = "Scan History",
+                        description = "View and manage saved OCR scans.",
+                        icon = Icons.Default.History,
+                        containerColor = PremiumSoftLavender,
+                        borderColor = PremiumBorder,
+                        iconBackground = PremiumPurple,
+                        iconTint = Color.White,
+                        onClick = onScanHistory
+                    )
+                    SettingsNavigationRow(
                         title = "Accessibility",
                         description = "Customize your reading experience.",
                         icon = Icons.Default.AccessibilityNew,
@@ -231,7 +256,7 @@ fun UserSettingsScreen(
                     )
                     SettingsNavigationRow(
                         title = "My Profile",
-                        description = "Manage your personal information.",
+                        description = "Manage your account and sync status.",
                         icon = Icons.Default.Person,
                         containerColor = colors.surface,
                         borderColor = PremiumBorder,

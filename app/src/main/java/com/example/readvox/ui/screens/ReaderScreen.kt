@@ -54,6 +54,8 @@ fun ReaderScreen(
     onStop: () -> Unit,
     onSpeedChanged: (Float) -> Unit,
     onSeekChunk: (Int) -> Unit,
+    onSaveToHistory: (() -> Unit)? = null,
+    isSavingScan: Boolean = false,
     onBack: (() -> Unit)? = null
 ) {
     var searchText by remember { mutableStateOf("") }
@@ -137,7 +139,9 @@ fun ReaderScreen(
                             fontSizeSp = settings.fontSizeSp,
                             ttsState = ttsState,
                             isOcrRunning = isOcrRunning,
-                            onRunOcr = onRunOcrForCurrentPage
+                            onRunOcr = onRunOcrForCurrentPage,
+                            onSaveToHistory = onSaveToHistory,
+                            isSavingScan = isSavingScan
                         )
                         if (statusMessage.isNotBlank()) {
                             Text(
@@ -401,7 +405,9 @@ private fun TextReaderPreviewCard(
     fontSizeSp: Int,
     ttsState: TtsPlaybackState,
     isOcrRunning: Boolean,
-    onRunOcr: () -> Unit
+    onRunOcr: () -> Unit,
+    onSaveToHistory: (() -> Unit)? = null,
+    isSavingScan: Boolean = false
 ) {
     val currentPage = pdfDocument.currentPage
     val displayedText = if (readingMode == ReadingMode.ENTIRE_DOCUMENT) {
@@ -503,6 +509,24 @@ private fun TextReaderPreviewCard(
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+                if (onSaveToHistory != null) {
+                    OutlinedButton(
+                        onClick = onSaveToHistory,
+                        enabled = !isSavingScan,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        if (isSavingScan) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Saving to History...")
+                        } else {
+                            Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Save Text to Scan History")
+                        }
+                    }
                 }
             }
         }

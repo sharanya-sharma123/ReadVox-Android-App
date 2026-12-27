@@ -42,10 +42,13 @@ import com.example.readvox.ui.theme.PremiumText
 @Composable
 fun SpeechSettingsScreen(
     onBack: () -> Unit,
-    onSave: (Float, Float) -> Unit
+    onSave: (Float, Float) -> Unit,
+    initialSpeed: Float = 1f,
+    initialPitch: Float = 1f,
+    syncStatusLabel: String = "Local only"
 ) {
-    var speechRate by remember { mutableFloatStateOf(1f) }
-    var pitch by remember { mutableFloatStateOf(1f) }
+    var speechRate by remember(initialSpeed) { mutableFloatStateOf(initialSpeed.coerceIn(0.5f, 2.5f)) }
+    var pitch by remember(initialPitch) { mutableFloatStateOf(initialPitch.coerceIn(0.5f, 2.0f)) }
 
     Column(
         modifier = Modifier
@@ -87,8 +90,8 @@ fun SpeechSettingsScreen(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                 Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = PremiumPurpleDark, modifier = Modifier.size(22.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Changes apply on save", fontFamily = Poppins, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PremiumText)
-                    Text("These controls update the existing Android TextToSpeech settings.", fontFamily = Poppins, fontSize = 11.sp, lineHeight = 16.sp, color = PremiumSubText)
+                    Text("Saved across restarts ($syncStatusLabel)", fontFamily = Poppins, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PremiumText)
+                    Text("Changes update TextToSpeech immediately and sync with your account when signed in.", fontFamily = Poppins, fontSize = 11.sp, lineHeight = 16.sp, color = PremiumSubText)
                 }
             }
         }

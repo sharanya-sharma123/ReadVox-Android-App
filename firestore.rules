@@ -1,0 +1,162 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function hasValidProfile(data) {
+      return data.keys().hasAll(['displayName', 'email', 'emailVerified', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['displayName', 'email', 'emailVerified', 'createdAt', 'updatedAt'])
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.email is string
+        && data.email == request.auth.token.email
+        && data.emailVerified is bool
+        && data.emailVerified == request.auth.token.email_verified
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function hasValidPreferences(data) {
+      return data.keys().hasAll([
+          'appLanguageTag',
+          'speechLanguageTag',
+          'speechSpeed',
+          'speechPitch',
+          'fontSizeSp',
+          'autoOcrEnabled',
+          'darkMode',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'appLanguageTag',
+          'speechLanguageTag',
+          'speechSpeed',
+          'speechPitch',
+          'fontSizeSp',
+          'autoOcrEnabled',
+          'darkMode',
+          'updatedAt'
+        ])
+        && data.appLanguageTag is string
+        && data.appLanguageTag.size() >= 1
+        && data.appLanguageTag.size() <= 20
+        && data.speechLanguageTag is string
+        && data.speechLanguageTag.size() >= 1
+        && data.speechLanguageTag.size() <= 35
+        && data.speechSpeed is number
+        && data.speechSpeed >= 0.5
+        && data.speechSpeed <= 2.5
+        && data.speechPitch is number
+        && data.speechPitch >= 0.5
+        && data.speechPitch <= 2.0
+        && data.fontSizeSp is int
+        && data.fontSizeSp >= 12
+        && data.fontSizeSp <= 24
+        && data.autoOcrEnabled is bool
+        && data.darkMode is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function hasValidScan(data) {
+      return data.keys().hasAll([
+          'title',
+          'sourceType',
+          'pageCount',
+          'previewText',
+          'charCount',
+          'totalSizeBytes',
+          'chunkCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title',
+          'sourceType',
+          'pageCount',
+          'previewText',
+          'charCount',
+          'totalSizeBytes',
+          'chunkCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.sourceType in ['PDF_TEXT', 'PDF_OCR', 'IMAGE_OCR', 'CAMERA_OCR']
+        && data.pageCount is int
+        && data.pageCount >= 1
+        && data.previewText is string
+        && data.previewText.size() <= 1600
+        && data.charCount is int
+        && data.charCount >= 0
+        && data.totalSizeBytes is int
+        && data.totalSizeBytes >= 0
+        && data.totalSizeBytes <= 14000000
+        && data.chunkCount is int
+        && data.chunkCount >= 1
+        && data.chunkCount <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function hasValidChunk(chunkId, data) {
+      return data.keys().hasAll(['index', 'text', 'byteLength'])
+        && data.keys().hasOnly(['index', 'text', 'byteLength'])
+        && data.index is int
+        && data.index >= 0
+        && data.index < 20
+        && chunkId == string(data.index)
+        && data.text is string
+        && data.text.size() <= 700000
+        && data.byteLength is int
+        && data.byteLength >= 0
+        && data.byteLength <= 700000;
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && hasValidProfile(request.resource.data);
+      allow update: if isOwner(uid)
+        && hasValidProfile(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isOwner(uid);
+
+      match /preferences/{prefId} {
+        allow read: if isOwner(uid) && prefId == 'app';
+        allow create, update: if isOwner(uid)
+          && prefId == 'app'
+          && hasValidPreferences(request.resource.data);
+        allow delete: if isOwner(uid) && prefId == 'app';
+      }
+
+      match /scans/{scanId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && hasValidScan(request.resource.data);
+        allow update: if isOwner(uid)
+          && hasValidScan(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isOwner(uid);
+
+        match /chunks/{chunkId} {
+          allow read: if isOwner(uid);
+          allow create, update: if isOwner(uid) && hasValidChunk(chunkId, request.resource.data);
+          allow delete: if isOwner(uid);
+        }
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -17,11 +17,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,12 +46,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.readvox.ui.theme.Poppins
 import com.example.readvox.ui.theme.PremiumBorder
+import com.example.readvox.ui.theme.PremiumError
 import com.example.readvox.ui.theme.PremiumPurple
 import com.example.readvox.ui.theme.PremiumPurpleDark
 import com.example.readvox.ui.theme.PremiumSoftLavender
 import com.example.readvox.ui.theme.PremiumSoftPink
 import com.example.readvox.ui.theme.PremiumSubText
+import com.example.readvox.ui.theme.PremiumSuccess
 import com.example.readvox.ui.theme.PremiumText
+import com.example.readvox.ui.theme.PremiumWarning
 import com.example.readvox.R
 
 @Composable
@@ -144,10 +151,15 @@ internal fun AuthInput(
 }
 
 @Composable
-internal fun AuthPrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
+internal fun AuthPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    isLoading: Boolean = false
+) {
     Button(
         onClick = onClick,
-        enabled = enabled,
+        enabled = enabled && !isLoading,
         modifier = Modifier.fillMaxWidth().height(54.dp),
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
@@ -158,8 +170,80 @@ internal fun AuthPrimaryButton(text: String, onClick: () -> Unit, enabled: Boole
         ),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
     ) {
-        Text(text, fontFamily = Poppins, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = Color.White,
+                strokeWidth = 2.dp
+            )
+        } else {
+            Text(text, fontFamily = Poppins, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        }
     }
+}
+
+@Composable
+internal fun StatusBanner(
+    text: String,
+    icon: ImageVector,
+    backgroundColor: Color,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(backgroundColor, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
+        Text(
+            text = text,
+            modifier = Modifier.weight(1f),
+            fontFamily = Poppins,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+            color = PremiumText
+        )
+    }
+}
+
+@Composable
+internal fun AuthErrorBanner(text: String, modifier: Modifier = Modifier) {
+    StatusBanner(
+        text = text,
+        icon = Icons.Filled.ErrorOutline,
+        backgroundColor = PremiumError.copy(alpha = 0.14f),
+        accentColor = PremiumError,
+        modifier = modifier
+    )
+}
+
+@Composable
+internal fun AuthSuccessBanner(text: String, modifier: Modifier = Modifier) {
+    StatusBanner(
+        text = text,
+        icon = Icons.Filled.CheckCircle,
+        backgroundColor = PremiumSuccess.copy(alpha = 0.16f),
+        accentColor = PremiumSuccess,
+        modifier = modifier
+    )
+}
+
+@Composable
+internal fun AuthOfflineBanner(
+    text: String = "You're offline. Cached data is available and changes will sync when reconnected.",
+    modifier: Modifier = Modifier
+) {
+    StatusBanner(
+        text = text,
+        icon = Icons.Filled.CloudOff,
+        backgroundColor = PremiumWarning.copy(alpha = 0.18f),
+        accentColor = PremiumPurpleDark,
+        modifier = modifier
+    )
 }
 
 @Composable

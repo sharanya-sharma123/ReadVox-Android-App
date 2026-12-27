@@ -27,12 +27,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.res.stringResource
-import com.example.readvox.ui.theme.Poppins
 import com.example.readvox.R
+import com.example.readvox.ui.theme.Poppins
 import com.example.readvox.ui.theme.PremiumBackground
 import com.example.readvox.ui.theme.PremiumPurple
 import com.example.readvox.ui.theme.PremiumSubText
@@ -41,11 +41,16 @@ import com.example.readvox.ui.theme.PremiumText
 @Composable
 fun TextEditingScreen(
     onBack: () -> Unit,
-    onSave: () -> Unit,
-    onReadAloud: () -> Unit
+    onSave: (title: String, text: String) -> Unit,
+    onReadAloud: (String) -> Unit,
+    initialTitle: String = "",
+    initialText: String? = null,
+    isSaving: Boolean = false
 ) {
-    val initialDocumentText = stringResource(R.string.doc_editor_sample)
-    var documentText by remember { mutableStateOf(initialDocumentText) }
+    val fallbackText = stringResource(R.string.doc_editor_sample)
+    val resolvedInitial = initialText ?: fallbackText
+    var title by remember(initialTitle) { mutableStateOf(initialTitle.ifBlank { "Untitled Scan" }) }
+    var documentText by remember(resolvedInitial) { mutableStateOf(resolvedInitial) }
 
     Column(
         modifier = Modifier
@@ -67,9 +72,30 @@ fun TextEditingScreen(
             Text(stringResource(R.string.doc_editor_heading), fontFamily = Poppins, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = PremiumText)
             HorizontalDivider(modifier = Modifier.padding(vertical = 13.dp), color = MaterialTheme.colorScheme.outlineVariant)
             OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Title", fontFamily = Poppins, fontSize = 12.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Poppins, color = PremiumText),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PremiumPurple,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    focusedTextColor = PremiumText,
+                    unfocusedTextColor = PremiumText,
+                    focusedLabelColor = PremiumPurple,
+                    unfocusedLabelColor = PremiumSubText,
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    cursorColor = PremiumPurple
+                )
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
                 value = documentText,
                 onValueChange = { documentText = it },
-                modifier = Modifier.fillMaxWidth().height(300.dp),
+                modifier = Modifier.fillMaxWidth().height(260.dp),
                 label = { Text(stringResource(R.string.doc_document_text), fontFamily = Poppins, fontSize = 12.sp) },
                 placeholder = { Text(stringResource(R.string.doc_editor_placeholder), fontFamily = Poppins, fontSize = 13.sp) },
                 shape = RoundedCornerShape(16.dp),
@@ -81,8 +107,6 @@ fun TextEditingScreen(
                     unfocusedTextColor = PremiumText,
                     focusedLabelColor = PremiumPurple,
                     unfocusedLabelColor = PremiumSubText,
-                    focusedPlaceholderColor = PremiumSubText,
-                    unfocusedPlaceholderColor = PremiumSubText,
                     focusedContainerColor = MaterialTheme.colorScheme.surface,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                     cursorColor = PremiumPurple
@@ -97,8 +121,13 @@ fun TextEditingScreen(
             )
         }
 
-        AuthPrimaryButton(stringResource(R.string.doc_save_changes), onSave)
-        DocumentOutlineButton(stringResource(R.string.doc_read_aloud), Icons.Outlined.RecordVoiceOver, onReadAloud)
+        AuthPrimaryButton(
+            text = stringResource(R.string.doc_save_changes),
+            onClick = { onSave(title, documentText) },
+            enabled = title.isNotBlank() && documentText.isNotBlank(),
+            isLoading = isSaving
+        )
+        DocumentOutlineButton(stringResource(R.string.doc_read_aloud), Icons.Outlined.RecordVoiceOver, onClick = { onReadAloud(documentText) })
         Spacer(Modifier.height(4.dp))
     }
 }

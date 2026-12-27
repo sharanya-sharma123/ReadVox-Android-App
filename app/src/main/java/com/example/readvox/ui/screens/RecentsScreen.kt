@@ -56,7 +56,8 @@ import java.util.Locale
 fun RecentsScreen(
     recentDocuments: List<RecentDocument>,
     onOpenRecent: (Uri, Int) -> Unit,
-    onClearHistory: () -> Unit
+    onClearHistory: () -> Unit,
+    onOpenScanHistory: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -76,6 +77,18 @@ fun RecentsScreen(
                 }
             }
         )
+
+        if (onOpenScanHistory != null) {
+            Spacer(Modifier.height(12.dp))
+            LibraryDocumentItem(
+                title = "Saved OCR Scans",
+                description = "View, open, or delete synced OCR text results.",
+                icon = Icons.Outlined.Description,
+                iconBackground = PremiumSoftLavender,
+                actionLabel = "Open",
+                onClick = onOpenScanHistory
+            )
+        }
 
         if (recentDocuments.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {

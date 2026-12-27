@@ -46,6 +46,7 @@ fun SettingsScreen(
     onLanguageChange: (Locale) -> Unit,
     onFontSizeChange: (Int) -> Unit,
     onAutoOcrToggle: (Boolean) -> Unit,
+    syncStatusLabel: String = "Local only",
     onBack: (() -> Unit)? = null
 ) {
     var expandedLangDropdown by remember { mutableStateOf(false) }
@@ -171,7 +172,7 @@ fun SettingsScreen(
                 )
             }
         }
-        Text("Settings update the current app session. They are not saved across app restarts.",
+        Text("Preferences are saved on this device and synced to your ReadVox account when signed in ($syncStatusLabel).",
             fontFamily = Poppins, fontSize = 10.sp, lineHeight = 15.sp, color = PremiumSubText,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 2.dp))
         Spacer(Modifier.height(7.dp))

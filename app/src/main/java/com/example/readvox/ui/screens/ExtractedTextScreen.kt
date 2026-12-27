@@ -27,26 +27,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.res.stringResource
-import com.example.readvox.ui.theme.Poppins
 import com.example.readvox.R
+import com.example.readvox.ui.theme.Poppins
 import com.example.readvox.ui.theme.PremiumBackground
 import com.example.readvox.ui.theme.PremiumPurple
-import com.example.readvox.ui.theme.PremiumPurpleDark
 import com.example.readvox.ui.theme.PremiumSubText
 import com.example.readvox.ui.theme.PremiumText
 
 @Composable
 fun ExtractedTextScreen(
     onBack: () -> Unit,
-    onEditText: () -> Unit,
-    onReadAloud: () -> Unit
+    onEditText: (String) -> Unit,
+    onReadAloud: (String) -> Unit,
+    documentTitle: String? = null,
+    initialText: String? = null,
+    syncStatusLabel: String? = null
 ) {
-    val initialExtractedText = stringResource(R.string.doc_extracted_sample)
-    var extractedText by remember { mutableStateOf(initialExtractedText) }
+    val fallbackText = stringResource(R.string.doc_extracted_sample)
+    val resolvedInitial = initialText ?: fallbackText
+    var extractedText by remember(resolvedInitial) { mutableStateOf(resolvedInitial) }
 
     Column(
         modifier = Modifier
@@ -59,8 +62,8 @@ fun ExtractedTextScreen(
     ) {
         DocumentFlowHeader(
             icon = Icons.Outlined.Edit,
-            title = stringResource(R.string.doc_extracted_title),
-            subtitle = stringResource(R.string.doc_extracted_subtitle),
+            title = documentTitle?.takeIf { it.isNotBlank() } ?: stringResource(R.string.doc_extracted_title),
+            subtitle = syncStatusLabel ?: stringResource(R.string.doc_extracted_subtitle),
             onBack = onBack
         )
 
@@ -96,8 +99,8 @@ fun ExtractedTextScreen(
             )
         }
 
-        AuthPrimaryButton(stringResource(R.string.doc_edit_text), onEditText)
-        DocumentOutlineButton(stringResource(R.string.doc_read_aloud), Icons.Outlined.RecordVoiceOver, onReadAloud)
+        AuthPrimaryButton(stringResource(R.string.doc_edit_text), onClick = { onEditText(extractedText) })
+        DocumentOutlineButton(stringResource(R.string.doc_read_aloud), Icons.Outlined.RecordVoiceOver, onClick = { onReadAloud(extractedText) })
         Spacer(Modifier.height(4.dp))
     }
 }
