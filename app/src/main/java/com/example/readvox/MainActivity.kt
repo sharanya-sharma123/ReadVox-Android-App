@@ -18,12 +18,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.lifecycleScope
 import com.example.readvox.data.ConnectivityMonitor
 import com.example.readvox.data.DataState
+import com.example.readvox.data.FileLocalScanStore
 import com.example.readvox.data.FirebaseAuthRepository
+import com.example.readvox.data.FirebaseAuthUserIdProvider
 import com.example.readvox.data.FirebaseRuntime
 import com.example.readvox.data.FirestoreScanHistoryRepository
 import com.example.readvox.data.FirestoreUserDataRepository
 import com.example.readvox.data.LocalPreferencesStore
 import com.example.readvox.data.RecentDocsRepository
+import java.io.File
 import com.example.readvox.model.PdfDocumentData
 import com.example.readvox.model.ReadingMode
 import com.example.readvox.model.RecentDocument
@@ -85,13 +88,17 @@ class MainActivity : ComponentActivity() {
         connectivityMonitor = ConnectivityMonitor(applicationContext).also { it.start() }
         backendController = ReadVoxBackendController(
             authRepository = FirebaseAuthRepository(),
-            userDataRepository = FirestoreUserDataRepository(),
+            userDataRepository = FirestoreUserDataRepository(
+                onlineProvider = { connectivityMonitor.isOnline.value }
+            ),
             scanHistoryRepository = FirestoreScanHistoryRepository(
                 onlineProvider = { connectivityMonitor.isOnline.value }
             ),
             preferencesCache = LocalPreferencesStore(applicationContext),
             scope = lifecycleScope,
-            initialOnline = connectivityMonitor.isOnline.value
+            initialOnline = connectivityMonitor.isOnline.value,
+            userIdProvider = FirebaseAuthUserIdProvider(),
+            localScanRepository = FileLocalScanStore(File(applicationContext.filesDir, "local_scans"))
         )
         ttsManager = TtsManager(applicationContext)
 
@@ -939,7 +946,12 @@ fun ReadVoxApp(
                                         } else {
                                             doc.currentPage?.text.orEmpty()
                                         }
-                                        val sourceType = if (doc.currentPage?.isOcrDone == true) {
+                                        val hasOcr = if (isWholeDoc) {
+                                            doc.pages.any { it.isOcrDone }
+                                        } else {
+                                            doc.currentPage?.isOcrDone == true
+                                        }
+                                        val sourceType = if (hasOcr) {
                                             ScanSourceType.PDF_OCR
                                         } else {
                                             ScanSourceType.PDF_TEXT
@@ -953,7 +965,8 @@ fun ReadVoxApp(
                                             title = title,
                                             sourceType = sourceType,
                                             pageCount = if (isWholeDoc) doc.pageCount else 1,
-                                            fullText = textToSave
+                                            fullText = textToSave,
+                                            languageTag = backendState.preferences.speechLanguageTag
                                         )
                                     }
                                 }

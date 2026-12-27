@@ -75,7 +75,8 @@ data class ScanRecord(
     val chunkCount: Int,
     val createdAtMillis: Long,
     val updatedAtMillis: Long,
-    val syncStatus: SyncStatus = SyncStatus.SYNCED
+    val syncStatus: SyncStatus = SyncStatus.SYNCED,
+    val languageTag: String = "en"
 )
 
 data class ScanDetail(

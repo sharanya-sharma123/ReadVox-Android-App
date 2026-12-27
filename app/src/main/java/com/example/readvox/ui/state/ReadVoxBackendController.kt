@@ -3,9 +3,11 @@ package com.example.readvox.ui.state
 import com.example.readvox.data.AuthRepository
 import com.example.readvox.data.DataState
 import com.example.readvox.data.FirebaseRuntime
+import com.example.readvox.data.LocalScanRepository
 import com.example.readvox.data.PreferencesCache
 import com.example.readvox.data.ScanHistoryRepository
 import com.example.readvox.data.UserDataRepository
+import com.example.readvox.data.UserIdProvider
 import com.example.readvox.model.AuthUser
 import com.example.readvox.model.ScanDetail
 import com.example.readvox.model.ScanRecord
@@ -49,7 +51,9 @@ class ReadVoxBackendController(
     private val scanHistoryRepository: ScanHistoryRepository,
     private val preferencesCache: PreferencesCache,
     private val scope: CoroutineScope,
-    initialOnline: Boolean = true
+    initialOnline: Boolean = true,
+    private val userIdProvider: UserIdProvider? = null,
+    private val localScanRepository: LocalScanRepository? = null
 ) {
     private val _state = MutableStateFlow(
         BackendUiState(
@@ -68,6 +72,7 @@ class ReadVoxBackendController(
     init {
         if (authRepository.isConfigured) {
             scope.launch {
+                var isInitialEmission = true
                 authRepository.authState.collect { user ->
                     val previousUid = observedUid
                     _state.update {
@@ -80,10 +85,17 @@ class ReadVoxBackendController(
                             }
                         )
                     }
-                    if (user?.uid != previousUid) {
+                    if (isInitialEmission || user?.uid != previousUid) {
+                        isInitialEmission = false
                         observedUid = user?.uid
                         restartUserObservers(user)
                     }
+                }
+            }
+        } else if (localScanRepository != null) {
+            userDataJob = scope.launch {
+                localScanRepository.scans.collect { localState ->
+                    _state.update { it.copy(scansState = localState) }
                 }
             }
         }
@@ -107,7 +119,7 @@ class ReadVoxBackendController(
             _state.update {
                 it.copy(
                     profileState = DataState.Idle,
-                    scansState = DataState.Idle,
+                    scansState = if (localScanRepository != null) DataState.Loading else DataState.Idle,
                     activeScanDetail = null,
                     profileError = null,
                     profileMessage = null,
@@ -115,6 +127,13 @@ class ReadVoxBackendController(
                     scanMessage = null,
                     preferencesSyncStatus = SyncStatus.LOCAL_ONLY
                 )
+            }
+            if (localScanRepository != null) {
+                userDataJob = scope.launch {
+                    localScanRepository.scans.collect { localState ->
+                        _state.update { it.copy(scansState = localState) }
+                    }
+                }
             }
             return
         }
@@ -347,7 +366,7 @@ class ReadVoxBackendController(
 
     fun updateProfile(displayName: String) {
         val user = _state.value.currentUser
-        if (!ensureConfigured()) return
+        if (!ensureConfigured(ErrorTarget.PROFILE)) return
         if (user == null) {
             _state.update { it.copy(profileError = "Sign in to edit and save your profile.") }
             return
@@ -426,27 +445,57 @@ class ReadVoxBackendController(
         sourceType: ScanSourceType,
         pageCount: Int,
         fullText: String,
+        languageTag: String = _state.value.preferences.speechLanguageTag,
         onSuccess: (ScanRecord) -> Unit = {}
     ) {
-        val user = _state.value.currentUser
-        if (!ensureConfigured()) return
-        if (user == null) {
+        val activeUid = activeUserId()
+        if (activeUid == null && localScanRepository != null) {
+            scope.launch {
+                _state.update { it.copy(isSavingScan = true, scanError = null, scanMessage = null) }
+                localScanRepository.saveScan(
+                    title = title,
+                    sourceType = sourceType,
+                    languageTag = languageTag,
+                    pageCount = pageCount,
+                    fullText = fullText
+                ).onSuccess { record ->
+                    _state.update {
+                        it.copy(
+                            isSavingScan = false,
+                            scanMessage = "Saved \"${record.title}\" locally on this device."
+                        )
+                    }
+                    onSuccess(record)
+                }.onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            isSavingScan = false,
+                            scanError = err.message ?: "Could not save scan locally."
+                        )
+                    }
+                }
+            }
+            return
+        }
+        if (!ensureConfigured(ErrorTarget.SCAN)) return
+        if (activeUid == null) {
             _state.update { it.copy(scanError = "Sign in to save scans to your history.") }
             return
         }
         scope.launch {
             _state.update { it.copy(isSavingScan = true, scanError = null, scanMessage = null) }
             scanHistoryRepository.saveScan(
-                uid = user.uid,
+                uid = activeUid,
                 title = title,
                 sourceType = sourceType,
                 pageCount = pageCount,
-                fullText = fullText
+                fullText = fullText,
+                languageTag = languageTag
             ).onSuccess { record ->
-                val message = if (_state.value.isOnline) {
-                    "Saved \"${record.title}\" to scan history."
-                } else {
+                val message = if (record.syncStatus == SyncStatus.PENDING_SYNC || !_state.value.isOnline) {
                     "Saved offline — will sync when connected."
+                } else {
+                    "Saved \"${record.title}\" to scan history."
                 }
                 _state.update {
                     it.copy(
@@ -467,11 +516,33 @@ class ReadVoxBackendController(
     }
 
     fun openScan(scanId: String, onOpened: (ScanDetail) -> Unit = {}) {
-        val user = _state.value.currentUser ?: return
-        if (!ensureConfigured()) return
+        val activeUid = activeUserId()
+        if (activeUid == null && localScanRepository != null) {
+            scope.launch {
+                _state.update { it.copy(isOpeningScan = true, scanError = null, scanMessage = null) }
+                localScanRepository.getScanDetail(scanId)
+                    .onSuccess { detail ->
+                        _state.update {
+                            it.copy(isOpeningScan = false, activeScanDetail = detail)
+                        }
+                        onOpened(detail)
+                    }
+                    .onFailure { err ->
+                        _state.update {
+                            it.copy(
+                                isOpeningScan = false,
+                                scanError = err.message ?: "Could not open local scan."
+                            )
+                        }
+                    }
+            }
+            return
+        }
+        if (activeUid == null) return
+        if (!ensureConfigured(ErrorTarget.SCAN)) return
         scope.launch {
             _state.update { it.copy(isOpeningScan = true, scanError = null, scanMessage = null) }
-            scanHistoryRepository.getScanDetail(user.uid, scanId)
+            scanHistoryRepository.getScanDetail(activeUid, scanId)
                 .onSuccess { detail ->
                     _state.update {
                         it.copy(
@@ -497,23 +568,54 @@ class ReadVoxBackendController(
         fullText: String,
         onSaved: (ScanDetail) -> Unit = {}
     ) {
-        val user = _state.value.currentUser
-        val current = _state.value.activeScanDetail
-        if (!ensureConfigured() || user == null || current == null) return
+        val activeUid = activeUserId()
+        val current = _state.value.activeScanDetail ?: return
+        if (activeUid == null && localScanRepository != null) {
+            scope.launch {
+                _state.update { it.copy(isSavingScan = true, scanError = null, scanMessage = null) }
+                localScanRepository.updateScanText(current.record.id, title, fullText)
+                    .onSuccess { updatedRecord ->
+                        val updatedDetail = ScanDetail(updatedRecord, fullText.trim())
+                        _state.update {
+                            it.copy(
+                                isSavingScan = false,
+                                activeScanDetail = updatedDetail,
+                                scanMessage = "Saved locally on this device."
+                            )
+                        }
+                        onSaved(updatedDetail)
+                    }
+                    .onFailure { err ->
+                        _state.update {
+                            it.copy(
+                                isSavingScan = false,
+                                scanError = err.message ?: "Could not update local scan."
+                            )
+                        }
+                    }
+            }
+            return
+        }
+        if (!ensureConfigured(ErrorTarget.SCAN) || activeUid == null) return
         scope.launch {
             _state.update { it.copy(isSavingScan = true, scanError = null, scanMessage = null) }
             scanHistoryRepository.updateScanText(
-                uid = user.uid,
+                uid = activeUid,
                 scanId = current.record.id,
                 title = title,
                 fullText = fullText
             ).onSuccess { updatedRecord ->
                 val updatedDetail = ScanDetail(updatedRecord, fullText.trim())
+                val message = if (updatedRecord.syncStatus == SyncStatus.PENDING_SYNC || !_state.value.isOnline) {
+                    "Updated offline — will sync when connected."
+                } else {
+                    "Scan updated."
+                }
                 _state.update {
                     it.copy(
                         isSavingScan = false,
                         activeScanDetail = updatedDetail,
-                        scanMessage = if (_state.value.isOnline) "Scan updated." else "Updated offline — will sync when connected."
+                        scanMessage = message
                     )
                 }
                 onSaved(updatedDetail)
@@ -529,11 +631,32 @@ class ReadVoxBackendController(
     }
 
     fun deleteScan(scanId: String) {
-        val user = _state.value.currentUser ?: return
-        if (!ensureConfigured()) return
+        val activeUid = activeUserId()
+        if (activeUid == null && localScanRepository != null) {
+            scope.launch {
+                _state.update { it.copy(scanError = null, scanMessage = null) }
+                localScanRepository.deleteScan(scanId)
+                    .onSuccess {
+                        _state.update { current ->
+                            current.copy(
+                                activeScanDetail = current.activeScanDetail?.takeIf { it.record.id != scanId },
+                                scanMessage = "Local scan deleted."
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _state.update {
+                            it.copy(scanError = err.message ?: "Could not delete local scan.")
+                        }
+                    }
+            }
+            return
+        }
+        if (activeUid == null) return
+        if (!ensureConfigured(ErrorTarget.SCAN)) return
         scope.launch {
             _state.update { it.copy(scanError = null, scanMessage = null) }
-            scanHistoryRepository.deleteScan(user.uid, scanId)
+            scanHistoryRepository.deleteScan(activeUid, scanId)
                 .onSuccess {
                     _state.update { current ->
                         current.copy(
@@ -550,6 +673,9 @@ class ReadVoxBackendController(
         }
     }
 
+    private fun activeUserId(): String? =
+        userIdProvider?.currentUserId ?: _state.value.currentUser?.uid
+
     fun clearAuthFeedback() {
         _state.update {
             it.copy(authError = null, authMessage = null, passwordResetSentTo = null)
@@ -564,10 +690,21 @@ class ReadVoxBackendController(
         _state.update { it.copy(scanError = null, scanMessage = null) }
     }
 
-    private fun ensureConfigured(): Boolean {
+    private enum class ErrorTarget {
+        AUTH,
+        PROFILE,
+        SCAN
+    }
+
+    private fun ensureConfigured(target: ErrorTarget = ErrorTarget.AUTH): Boolean {
         if (authRepository.isConfigured) return true
+        val message = FirebaseRuntime.NOT_CONFIGURED_MESSAGE
         _state.update {
-            it.copy(authError = FirebaseRuntime.NOT_CONFIGURED_MESSAGE)
+            when (target) {
+                ErrorTarget.AUTH -> it.copy(authError = message)
+                ErrorTarget.PROFILE -> it.copy(profileError = message)
+                ErrorTarget.SCAN -> it.copy(scanError = message)
+            }
         }
         return false
     }

@@ -2,10 +2,13 @@ package com.example.readvox.ui.state
 
 import com.example.readvox.data.AuthRepository
 import com.example.readvox.data.DataState
+import com.example.readvox.data.FileLocalScanStore
+import com.example.readvox.data.LocalScanRepository
 import com.example.readvox.data.PreferencesCache
 import com.example.readvox.data.ScanHistoryRepository
 import com.example.readvox.data.SyncMetadata
 import com.example.readvox.data.UserDataRepository
+import com.example.readvox.data.UserIdProvider
 import com.example.readvox.model.AuthUser
 import com.example.readvox.model.ScanDetail
 import com.example.readvox.model.ScanRecord
@@ -24,6 +27,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReadVoxBackendControllerTest {
@@ -39,6 +43,14 @@ class ReadVoxBackendControllerTest {
         assertNull(controller.state.value.currentUser)
         assertNotNull(controller.state.value.authError)
         assertTrue(controller.state.value.authError!!.contains("google-services.json"))
+
+        controller.updateProfile("Adiba")
+        assertNotNull(controller.state.value.profileError)
+        assertTrue(controller.state.value.profileError!!.contains("google-services.json"))
+
+        controller.saveScan("Notes", ScanSourceType.PDF_OCR, 1, "Text")
+        assertNotNull(controller.state.value.scanError)
+        assertTrue(controller.state.value.scanError!!.contains("google-services.json"))
     }
 
     @Test
@@ -167,6 +179,46 @@ class ReadVoxBackendControllerTest {
         assertEquals(SyncStatus.SYNCED, controller.state.value.preferencesSyncStatus)
     }
 
+    @Test
+    fun signedOutUsersCanSaveOpenEditAndDeleteScansLocally() = runTest {
+        val tempDir = Files.createTempDirectory("readvox_ctrl_local_test").toFile()
+        try {
+            val localStore = FileLocalScanStore(tempDir)
+            val uidProvider = FakeUserIdProvider(null)
+            val controller = createController(
+                scope = this,
+                configured = false,
+                userIdProvider = uidProvider,
+                localScanRepository = localStore
+            )
+
+            var savedId = ""
+            controller.saveScan("Offline Note", ScanSourceType.IMAGE_OCR, 1, "Local text", "en-US") {
+                savedId = it.id
+            }
+            advanceUntilIdle()
+            assertTrue(savedId.isNotEmpty())
+            assertNull(controller.state.value.scanError)
+
+            controller.openScan(savedId)
+            advanceUntilIdle()
+            assertEquals("Local text", controller.state.value.activeScanDetail?.fullText)
+            assertEquals(SyncStatus.LOCAL_ONLY, controller.state.value.activeScanDetail?.record?.syncStatus)
+
+            controller.updateActiveScanText("Offline Note Edited", "Updated local text")
+            advanceUntilIdle()
+            assertEquals("Updated local text", controller.state.value.activeScanDetail?.fullText)
+
+            controller.deleteScan(savedId)
+            advanceUntilIdle()
+            assertNull(controller.state.value.activeScanDetail)
+            val listState = controller.state.value.scansState as DataState.Success
+            assertTrue(listState.data.isEmpty())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
     private fun createController(
         scope: TestScope,
         configured: Boolean = true,
@@ -174,7 +226,9 @@ class ReadVoxBackendControllerTest {
         userData: FakeUserDataRepository = FakeUserDataRepository(),
         scans: FakeScanHistoryRepository = FakeScanHistoryRepository(),
         cache: FakePreferencesCache = FakePreferencesCache(UserPreferences()),
-        initialOnline: Boolean = true
+        initialOnline: Boolean = true,
+        userIdProvider: UserIdProvider? = null,
+        localScanRepository: LocalScanRepository? = null
     ): ReadVoxBackendController {
         return ReadVoxBackendController(
             authRepository = auth,
@@ -182,8 +236,17 @@ class ReadVoxBackendControllerTest {
             scanHistoryRepository = scans,
             preferencesCache = cache,
             scope = scope.backgroundScope,
-            initialOnline = initialOnline
+            initialOnline = initialOnline,
+            userIdProvider = userIdProvider,
+            localScanRepository = localScanRepository
         )
+    }
+
+    private class FakeUserIdProvider(uid: String?) : UserIdProvider {
+        private val uidFlow = MutableStateFlow(uid)
+        override val isConfigured: Boolean = false
+        override val currentUserId: String? get() = uidFlow.value
+        override val userIdFlow: Flow<String?> = uidFlow
     }
 
     private class FakePreferencesCache(var current: UserPreferences) : PreferencesCache {
@@ -271,7 +334,8 @@ class ReadVoxBackendControllerTest {
             title: String,
             sourceType: ScanSourceType,
             pageCount: Int,
-            fullText: String
+            fullText: String,
+            languageTag: String
         ): Result<ScanRecord> {
             val id = "scan-${nextId++}"
             val record = ScanRecord(
@@ -284,7 +348,8 @@ class ReadVoxBackendControllerTest {
                 totalSizeBytes = fullText.toByteArray().size,
                 chunkCount = 1,
                 createdAtMillis = 1L,
-                updatedAtMillis = nextId.toLong()
+                updatedAtMillis = nextId.toLong(),
+                languageTag = languageTag
             )
             items[id] = ScanDetail(record, fullText)
             emit()

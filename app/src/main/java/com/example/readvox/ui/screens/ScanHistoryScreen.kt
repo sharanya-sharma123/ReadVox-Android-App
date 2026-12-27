@@ -104,20 +104,8 @@ fun ScanHistoryScreen(
         }
 
         when {
-            !isSignedIn -> {
-                AuthCard {
-                    Text("Sign in to view saved scans", fontFamily = Poppins, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = PremiumText)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Your extracted OCR text syncs privately to your account with offline support.",
-                        fontFamily = Poppins,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        color = PremiumSubText
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    AuthPrimaryButton("Sign In / Create Account", onClick = onSignIn)
-                }
+            !isSignedIn && scansState !is DataState.Success && scansState !is DataState.Loading -> {
+                AuthNotice("Showing local device storage. Sign in to sync scans to your account.")
             }
             scansState is DataState.Loading || isOpeningScan -> {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -139,7 +127,7 @@ fun ScanHistoryScreen(
             }
             scansState is DataState.Success -> {
                 val scans = scansState.data
-                val syncLabel = scansState.syncMetadata.toSyncStatus(isOnline).label
+                val syncLabel = if (!isSignedIn) "Local only" else scansState.syncMetadata.toSyncStatus(isOnline).label
 
                 AuthCard {
                     Row(
@@ -284,7 +272,7 @@ private fun ScanRecordCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "${scan.sourceType.label} · ${scan.charCount} chars · ${scan.syncStatus.label}",
+                    "${scan.sourceType.label} · ${scan.languageTag} · ${scan.charCount} chars · ${scan.syncStatus.label}",
                     fontFamily = Poppins,
                     fontSize = 10.sp,
                     color = PremiumPurpleDark,

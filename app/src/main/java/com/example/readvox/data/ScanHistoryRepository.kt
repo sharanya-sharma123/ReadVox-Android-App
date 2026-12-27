@@ -9,6 +9,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -20,7 +21,8 @@ interface ScanHistoryRepository {
         title: String,
         sourceType: ScanSourceType,
         pageCount: Int,
-        fullText: String
+        fullText: String,
+        languageTag: String = "en"
     ): Result<ScanRecord>
 
     suspend fun getScanDetail(uid: String, scanId: String): Result<ScanDetail>
@@ -87,7 +89,8 @@ class FirestoreScanHistoryRepository(
         title: String,
         sourceType: ScanSourceType,
         pageCount: Int,
-        fullText: String
+        fullText: String,
+        languageTag: String
     ): Result<ScanRecord> {
         val firestore = firestoreProvider()
             ?: return Result.failure(IllegalStateException(FirebaseRuntime.NOT_CONFIGURED_MESSAGE))
@@ -96,6 +99,7 @@ class FirestoreScanHistoryRepository(
             return Result.failure(IllegalArgumentException(it))
         }
         val cleanTitle = title.trim()
+        val cleanLang = languageTag.trim().ifBlank { "en" }.take(35)
         val safePageCount = pageCount.coerceAtLeast(1)
         val trimmedText = fullText.trim()
         if (trimmedText.isEmpty()) {
@@ -115,6 +119,7 @@ class FirestoreScanHistoryRepository(
             val parentData = hashMapOf(
                 FIELD_TITLE to cleanTitle,
                 FIELD_SOURCE_TYPE to sourceType.rawValue,
+                FIELD_LANGUAGE_TAG to cleanLang,
                 FIELD_PAGE_COUNT to safePageCount.toLong(),
                 FIELD_PREVIEW_TEXT to preview,
                 FIELD_CHAR_COUNT to trimmedText.length.toLong(),
@@ -135,8 +140,8 @@ class FirestoreScanHistoryRepository(
                 batch.set(chunkRef, chunkData)
             }
 
-            batch.commit().awaitResult()
-            val status = if (onlineProvider()) SyncStatus.SYNCED else SyncStatus.PENDING_SYNC
+            val acknowledged = batch.commit().awaitWrite(onlineProvider())
+            val status = if (acknowledged) SyncStatus.SYNCED else SyncStatus.PENDING_SYNC
             Result.success(
                 ScanRecord(
                     id = scanRef.id,
@@ -149,7 +154,8 @@ class FirestoreScanHistoryRepository(
                     chunkCount = chunks.size,
                     createdAtMillis = now,
                     updatedAtMillis = now,
-                    syncStatus = status
+                    syncStatus = status,
+                    languageTag = cleanLang
                 )
             )
         } catch (e: Exception) {
@@ -230,12 +236,14 @@ class FirestoreScanHistoryRepository(
         val preview = TextChunker.buildPreview(trimmedText)
 
         return try {
+            val isOnline = onlineProvider()
+            val source = if (isOnline) Source.DEFAULT else Source.CACHE
             val scanRef = scansCollection(firestore, uid).document(scanId)
-            val existingParent = scanRef.get().awaitResult()
+            val existingParent = scanRef.get(source).awaitResult()
             if (!existingParent.exists()) {
                 return Result.failure(IllegalStateException("This scan no longer exists."))
             }
-            val existingChunks = scanRef.collection(COLLECTION_CHUNKS).get().awaitResult()
+            val existingChunks = scanRef.collection(COLLECTION_CHUNKS).get(source).awaitResult()
             val batch = firestore.batch()
 
             batch.update(
@@ -269,11 +277,12 @@ class FirestoreScanHistoryRepository(
                 )
             }
 
-            batch.commit().awaitResult()
+            val acknowledged = batch.commit().awaitWrite(isOnline)
             val sourceType = ScanSourceType.fromRaw(existingParent.getString(FIELD_SOURCE_TYPE))
+            val languageTag = existingParent.getString(FIELD_LANGUAGE_TAG)?.ifBlank { "en" } ?: "en"
             val pageCount = (existingParent.getLong(FIELD_PAGE_COUNT) ?: 1L).toInt()
             val createdAt = existingParent.getTimestamp(FIELD_CREATED_AT)?.toDate()?.time ?: 0L
-            val status = if (onlineProvider()) SyncStatus.SYNCED else SyncStatus.PENDING_SYNC
+            val status = if (acknowledged) SyncStatus.SYNCED else SyncStatus.PENDING_SYNC
             Result.success(
                 ScanRecord(
                     id = scanId,
@@ -286,7 +295,8 @@ class FirestoreScanHistoryRepository(
                     chunkCount = chunks.size,
                     createdAtMillis = createdAt,
                     updatedAtMillis = System.currentTimeMillis(),
-                    syncStatus = status
+                    syncStatus = status,
+                    languageTag = languageTag
                 )
             )
         } catch (e: Exception) {
@@ -304,14 +314,16 @@ class FirestoreScanHistoryRepository(
             ?: return Result.failure(IllegalStateException(FirebaseRuntime.NOT_CONFIGURED_MESSAGE))
 
         return try {
+            val isOnline = onlineProvider()
+            val source = if (isOnline) Source.DEFAULT else Source.CACHE
             val scanRef = scansCollection(firestore, uid).document(scanId)
-            val existingChunks = scanRef.collection(COLLECTION_CHUNKS).get().awaitResult()
+            val existingChunks = scanRef.collection(COLLECTION_CHUNKS).get(source).awaitResult()
             val batch = firestore.batch()
             existingChunks.documents.forEach { chunkDoc ->
                 batch.delete(chunkDoc.reference)
             }
             batch.delete(scanRef)
-            batch.commit().awaitResult()
+            batch.commit().awaitWrite(isOnline)
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(
@@ -339,7 +351,8 @@ class FirestoreScanHistoryRepository(
         chunkCount = (getLong(FIELD_CHUNK_COUNT) ?: 1L).toInt().coerceAtLeast(1),
         createdAtMillis = getTimestamp(FIELD_CREATED_AT)?.toDate()?.time ?: 0L,
         updatedAtMillis = getTimestamp(FIELD_UPDATED_AT)?.toDate()?.time ?: 0L,
-        syncStatus = syncStatus
+        syncStatus = syncStatus,
+        languageTag = getString(FIELD_LANGUAGE_TAG)?.ifBlank { "en" } ?: "en"
     )
 
     companion object {
@@ -348,6 +361,7 @@ class FirestoreScanHistoryRepository(
 
         const val FIELD_TITLE = "title"
         const val FIELD_SOURCE_TYPE = "sourceType"
+        const val FIELD_LANGUAGE_TAG = "languageTag"
         const val FIELD_PAGE_COUNT = "pageCount"
         const val FIELD_PREVIEW_TEXT = "previewText"
         const val FIELD_CHAR_COUNT = "charCount"

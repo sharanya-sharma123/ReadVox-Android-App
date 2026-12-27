@@ -5,6 +5,7 @@ import com.example.readvox.model.UserProfile
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.channels.awaitClose
@@ -26,7 +27,8 @@ interface UserDataRepository {
 }
 
 class FirestoreUserDataRepository(
-    private val firestoreProvider: () -> FirebaseFirestore? = { FirebaseRuntime.firestoreOrNull() }
+    private val firestoreProvider: () -> FirebaseFirestore? = { FirebaseRuntime.firestoreOrNull() },
+    private val onlineProvider: () -> Boolean = { true }
 ) : UserDataRepository {
 
     override fun observeProfile(uid: String): Flow<DataState<UserProfile?>> = callbackFlow {
@@ -73,7 +75,7 @@ class FirestoreUserDataRepository(
             firestore.collection(COLLECTION_USERS)
                 .document(profile.uid)
                 .set(payload, SetOptions.merge())
-                .awaitResult()
+                .awaitWrite(onlineProvider())
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(IllegalStateException(FirebaseErrorMapper.message(e, "Could not create profile."), e))
@@ -95,27 +97,30 @@ class FirestoreUserDataRepository(
 
         return try {
             val docRef = firestore.collection(COLLECTION_USERS).document(uid)
-            val existing = runCatching { docRef.get().awaitResult() }.getOrNull()
-            if (existing != null && existing.exists()) {
-                docRef.update(
-                    mapOf(
-                        FIELD_DISPLAY_NAME to displayName.trim(),
-                        FIELD_EMAIL to email.trim(),
-                        FIELD_EMAIL_VERIFIED to emailVerified,
-                        FIELD_UPDATED_AT to FieldValue.serverTimestamp()
+            val updatePayload = mapOf(
+                FIELD_DISPLAY_NAME to displayName.trim(),
+                FIELD_EMAIL to email.trim(),
+                FIELD_EMAIL_VERIFIED to emailVerified,
+                FIELD_UPDATED_AT to FieldValue.serverTimestamp()
+            )
+            try {
+                docRef.update(updatePayload).awaitWrite(onlineProvider())
+                Result.success(Unit)
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    // Document genuinely does not exist on the server yet; create it with createdAt.
+                    createInitialProfile(
+                        UserProfile(
+                            uid = uid,
+                            displayName = displayName.trim(),
+                            email = email.trim(),
+                            emailVerified = emailVerified
+                        )
                     )
-                ).awaitResult()
-            } else {
-                val payload = hashMapOf(
-                    FIELD_DISPLAY_NAME to displayName.trim(),
-                    FIELD_EMAIL to email.trim(),
-                    FIELD_EMAIL_VERIFIED to emailVerified,
-                    FIELD_CREATED_AT to FieldValue.serverTimestamp(),
-                    FIELD_UPDATED_AT to FieldValue.serverTimestamp()
-                )
-                docRef.set(payload, SetOptions.merge()).awaitResult()
+                } else {
+                    throw e
+                }
             }
-            Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(IllegalStateException(FirebaseErrorMapper.message(e, "Could not save profile."), e))
         }
@@ -177,7 +182,7 @@ class FirestoreUserDataRepository(
                 .collection(COLLECTION_PREFERENCES)
                 .document(DOC_APP_PREFERENCES)
                 .set(payload, SetOptions.merge())
-                .awaitResult()
+                .awaitWrite(onlineProvider())
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(

@@ -70,6 +70,7 @@ service cloud.firestore {
       return data.keys().hasAll([
           'title',
           'sourceType',
+          'languageTag',
           'pageCount',
           'previewText',
           'charCount',
@@ -81,6 +82,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'title',
           'sourceType',
+          'languageTag',
           'pageCount',
           'previewText',
           'charCount',
@@ -93,6 +95,9 @@ service cloud.firestore {
         && data.title.size() >= 1
         && data.title.size() <= 200
         && data.sourceType in ['PDF_TEXT', 'PDF_OCR', 'IMAGE_OCR', 'CAMERA_OCR']
+        && data.languageTag is string
+        && data.languageTag.size() >= 1
+        && data.languageTag.size() <= 35
         && data.pageCount is int
         && data.pageCount >= 1
         && data.previewText is string
